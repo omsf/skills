@@ -91,7 +91,7 @@ for filename, url in sources.items():
 ```
 
    `ligand.pdb` is downloaded but unused by the notebook. `BRD4.pdb` is the apo
-   receptor (2035 atoms, no `HETATM`, no `CRYST1`, uses `HIE` for 17 residues);
+   receptor (2035 atoms, no `HETATM`, no `CRYST1`; its one histidine, residue 34, is `HIE`);
    `ligand-1.sdf` is the docked pose (26 atoms: 12 C, 9 H, 4 N, 1 S).
 
 2. Parametrize the ligand and the receptor separately, then combine:
@@ -100,6 +100,10 @@ for filename, url in sources.items():
 from openff.toolkit import ForceField, Molecule, Quantity, Topology
 
 ligand_molecule = Molecule.from_file("ligand.sdf")
+# The SDF title ("BRD4, Ligand 1") becomes the molecule name, and the GROMACS
+# export writes it into atom types and residue names. grompp can't read names
+# with spaces, so give the ligand a short name before parametrizing.
+ligand_molecule.name = "LIG"
 
 sage = ForceField("openff-2.3.0.offxml")
 ligand_system = sage.create_interchange(topology=ligand_molecule.to_topology())
@@ -115,7 +119,8 @@ complex_system.box = Quantity([5, 5, 5], "nanometer")
 ```
 
    `combine()` appends the `other` topology to `self` without reordering atoms, so the
-   receptor keeps atom indices `0..2034` and the ligand follows.
+   receptor keeps atom indices `0..2034` and the ligand follows. The rename changes
+   only names: parameters and energies are the same with or without it.
 
 3. Export:
 
@@ -141,6 +146,10 @@ complex_system.to_gromacs(prefix="complex")
   single-point energies to be compared term by term in matching units. Switching
   differences and coordinate precision can exceed 1e-3 kJ/mol; investigate and report
   them rather than asserting that all engine settings are identical.
+- If GROMACS is installed, check the export with `gmx grompp` (or
+  `get_gromacs_energies`, which runs it). `Too few parameters on line` warnings
+  followed by `Atom index (…) in pairs out of bounds` mean a name in `complex.top`
+  contains spaces; see the ligand rename in step 2.
 - Two warnings are **expected** and should be reported rather than suppressed:
 
   - `InterchangeCombinationWarning: Interchange object combination is complex and may
@@ -163,6 +172,11 @@ complex_system.to_gromacs(prefix="complex")
   not explicit, or if non-standard residue/atom names are used. `BRD4.pdb` is already
   complete. If the user supplies their own receptor, they must prepare it first
   (protonation states, termini, missing loops) — that is their scientific decision.
+- **`gmx grompp` warns `Too few parameters on line` and stops with `Atom index (…)
+  in pairs out of bounds`**: the ligand's
+  name, taken from the SDF title, contains spaces, and the GROMACS export copies it
+  into atom types and residue names. Set `ligand_molecule.name` to a short name
+  without spaces before parametrizing; this changes no parameters.
 - **Silently changing force field versions** invalidates the benchmark. Pin the
   filenames and record them in the methods text.
 - **A 5 nm box is not solvation.** Simulations in it are pseudo-vacuum and are not
