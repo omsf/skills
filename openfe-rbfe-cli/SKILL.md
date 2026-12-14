@@ -130,8 +130,16 @@ Accepted `network.method` values: `generate_minimal_spanning_network` (default),
 `generate_maximal_network`, `generate_lomap_network` (aliases `mst`, `radial`).
 `mapper.method` strings and `network.method` strings are lower-cased and matched
 case-insensitively. Unknown top-level YAML sections are ignored with a
-`RuntimeWarning` rather than an error, so a typo'd key silently does nothing —
-diff your YAML against `openfe plan-rbfe-network --help`.
+`UserWarning` (`Ignoring unexpected section: '<name>'`) rather than an error, so a
+typo'd key silently does nothing — diff your YAML against
+`openfe plan-rbfe-network --help`.
+
+`generate_minimal_redundant_network` does not give the same network twice. With
+OpenFE 1.13.0, four plans of the TYK2 set gave four different 36-leg networks;
+the choice depends on Python's per-process string hashing, and `PYTHONHASHSEED=0`
+made two runs identical. The default minimal spanning tree, with Kartograf or
+LOMAP, gave the same network every time. Plan once and keep `network_setup/`
+with the results rather than re-planning mid-campaign.
 
 Projected output layout:
 
@@ -148,7 +156,7 @@ network_setup
 Each RBFE comparison needs two legs (solvent + complex); `openfe gather` later
 subtracts them. One JSON = one leg, not one ligand pair.
 
-### 4. Inspect the network
+### 4. Inspect the network and check the plan
 
 ```bash
 openfe view-ligand-network network_setup/ligand_network.graphml
@@ -160,6 +168,33 @@ static figure. There is no click-to-inspect-edge interactivity and it needs a
 display, so it fails on headless nodes. The tutorial's "click on the edge to see
 the mapping" description no longer matches the code. For headless use, load the
 graphml in Python or read `ligand_network.graphml` directly.
+
+Before spending GPU time, check the plan against the request. The planner prints
+the options it used; this is a plan with the NAGL YAML from step 3 and default
+repeats:
+
+```text
+Using Options:
+    Mapper: <KartografAtomMapper-...>
+    Mapping Scorer: <function default_lomap_score at ...>
+    Network Generation: <function generate_minimal_spanning_network at ...>
+    Partial Charge Generation: nagl
+
+    n_protocol_repeats=3 (3 simulation repeat(s) per transformation)
+```
+
+Compare each line with the request and the YAML, then:
+
+- Count the legs. An RBFE network has two per edge (complex and solvent), so a
+  minimal spanning tree over the 10 TYK2 ligands gives 18 files in
+  `network_setup/transformations/`.
+- Check the repeats stored in each leg (1 after `--n-protocol-repeats 1`):
+  `grep -ho '"protocol_repeats": [0-9]*' network_setup/transformations/*.json | sort | uniq -c`.
+- Don't read the charge method from a leg's protocol settings: its
+  `partial_charge_method` says `am1bcc` even when the planner assigned NAGL
+  charges. The planner's charges are stored on each ligand
+  (`atom.dprop.PartialCharge`), and its `Partial Charge Generation:` line names
+  the method that made them.
 
 ### 5. Run the legs
 
@@ -210,10 +245,11 @@ done
 ### 6. Gather results
 
 ```bash
-openfe gather results/ --report dg -o final_results.tsv
+openfe gather results_0/ results_1/ results_2/ --report dg -o final_results.tsv
 ```
 
-Multiple directories are accepted: `openfe gather results_0/ results_1/ ...`.
+Pass every repeat's directory from step 5. For the tutorial's precomputed results
+from step 1, use `openfe gather results/`.
 Directories are walked recursively and any file ending in `.json` is collected;
 malformed files are ignored.
 
